@@ -194,6 +194,7 @@ using (var scope = app.Services.CreateScope())
         var userManager = services.GetRequiredService<UserManager<ApplicationUser>>();
         var roleManager = services.GetRequiredService<RoleManager<IdentityRole<int>>>();
         await IdentitySeeder.SeedAsync(userManager, roleManager);
+        await DataSeeder.SeedAsync(context);
     }
     catch (Exception ex)
     {

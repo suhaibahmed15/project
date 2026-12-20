@@ -1,16 +1,5 @@
 import "../../styles/dashboard.css";
 
-// Fallback stock ledger data for daily activity in October
-const fallbackLedgerData = [
-  { period: "October 07", stockIn: 20, stockOut: 10, adjustments: 0, totalTransactions: 2 },
-  { period: "October 08", stockIn: 360, stockOut: 300, adjustments: 0, totalTransactions: 23 },
-  { period: "October 13", stockIn: 21, stockOut: 0, adjustments: 0, totalTransactions: 1 },
-  { period: "October 19", stockIn: 40, stockOut: 25, adjustments: 5, totalTransactions: 4 },
-  { period: "October 20", stockIn: 65, stockOut: 40, adjustments: 8, totalTransactions: 6 },
-  { period: "October 22", stockIn: 94, stockOut: 0, adjustments: 0, totalTransactions: 2 },
-  { period: "October 23", stockIn: 110, stockOut: 0, adjustments: 0, totalTransactions: 2 }
-];
-
 function parsePeriodLabel(periodStr) {
   if (!periodStr) return { month: "October", day: "" };
   const parts = periodStr.trim().split(" ");
@@ -27,12 +16,13 @@ function parsePeriodLabel(periodStr) {
   return { month: "October", day: periodStr };
 }
 
-export default function StockBarChart({ data = [] }) {
-  // Use data from props if available and non-empty; otherwise use fallback data
-  const displayData = Array.isArray(data) && data.length > 0 ? data : fallbackLedgerData;
+export default function StockBarChart({ data = [], loading = false }) {
+  const displayData = Array.isArray(data) ? data : [];
 
-  // Derive current month name from first item or default
-  const activeMonthName = displayData[0]?.period?.split(" ")[0] || "October";
+  // Derive current month name from first item or current month
+  const activeMonthName =
+    displayData[0]?.period?.split(" ")[0] ||
+    new Date().toLocaleDateString("en-US", { month: "long" });
 
   // Calculate dynamic max value for proportional bar scaling
   const maxVal = Math.max(
@@ -76,6 +66,15 @@ export default function StockBarChart({ data = [] }) {
       </div>
 
       <div className="yearly-chart-scroll-wrapper">
+        {loading ? (
+          <div style={{ padding: "48px 16px", textAlign: "center", color: "#64748b", fontSize: "13px" }}>
+            Loading stock ledger activity...
+          </div>
+        ) : displayData.length === 0 ? (
+          <div style={{ padding: "48px 16px", textAlign: "center", color: "#64748b", fontSize: "13px" }}>
+            No stock ledger movements recorded yet.
+          </div>
+        ) : (
         <div className="yearly-chart-body">
           {displayData.map((d, index) => {
             const stockIn = d.stockIn || 0;
@@ -148,6 +147,7 @@ export default function StockBarChart({ data = [] }) {
             );
           })}
         </div>
+        )}
       </div>
     </div>
   );

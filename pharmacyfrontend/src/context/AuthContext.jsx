@@ -1,50 +1,64 @@
 import { createContext, useContext, useState } from "react";
 import { authApi } from "../api/client";
-
-// This function reads the information stored inside a JWT token
-function parseJwt(token) {
-  try {
-    if (!token) return null;
-    const base64Url = token.split(".")[1];
-    if (!base64Url) return null;
-    const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
-    const json = decodeURIComponent(
-      atob(base64)
-        .split("")
-        .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
-        .join("")
-    );
-    return JSON.parse(json);
-  } catch {
-    return null;
-  }
-}
+import {
+  AUTH_MODE_KEY,
+  DEMO_SESSION_KEY,
+  REAL_TOKEN_KEY,
+  REAL_USER_KEY,
+  authenticateDemoCredentials,
+  clearAllSessionStorage,
+  isDemoEmail,
+  loadInitialSession,
+  mapRoleIdToName,
+  resolveRealSessionFromToken
+} from "../utils/authSession";
+import { resetDemoStore } from "../data/demoStore";
 
 export const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [token, setToken] = useState(() => localStorage.getItem("token") || "");
-  const [user, setUser] = useState(() => {
-    try {
-      const stored = localStorage.getItem("user");
-      if (!stored) return null;
-      const parsed = JSON.parse(stored);
-      // Auto-migrate legacy stored user with "role" to "roleId"
-      if (parsed && parsed.roleId === undefined) {
-        const rName = parsed.role || "Admin";
-        parsed.roleId =
-          rName === "Admin" ? 1 : rName === "StoreManager" ? 2 : rName === "Pharmacist" ? 3 : 1;
-        delete parsed.role;
-        localStorage.setItem("user", JSON.stringify(parsed));
-      }
-      return parsed;
-    } catch {
-      return null;
+  const [session, setSession] = useState(() => loadInitialSession());
+
+  const activateDemoSession = (email, password) => {
+    const result = authenticateDemoCredentials(email, password);
+    if (!result.valid) {
+      throw new Error(result.error || "Invalid demo credentials.");
     }
-  });
+
+    // Switching sessions always clears any previous demo or real state
+    clearAllSessionStorage();
+    resetDemoStore();
+
+    localStorage.setItem(AUTH_MODE_KEY, "demo");
+    localStorage.setItem(DEMO_SESSION_KEY, JSON.stringify(result.session));
+
+    const next = {
+      authMode: "demo",
+      token: "",
+      user: result.session.user
+    };
+    setSession(next);
+    return next;
+  };
+
+  const loginDemo = async (email, password) => {
+    return activateDemoSession(email, password);
+  };
 
   const login = async (credentials) => {
-    const response = await authApi.login(credentials);
+    const trimmedEmail = String(credentials?.email || "").trim();
+    const password = credentials?.password || "";
+
+    // Route demo credentials strictly to Demo Mode (zero backend calls)
+    if (isDemoEmail(trimmedEmail)) {
+      return activateDemoSession(trimmedEmail, password);
+    }
+
+    // Real Mode authentication via existing backend API
+    const response = await authApi.login({
+      email: trimmedEmail,
+      password
+    });
     const data = response.data;
     const newToken = data?.token;
 
@@ -52,66 +66,63 @@ export function AuthProvider({ children }) {
       throw new Error("No token returned by the server.");
     }
 
-    const decoded = parseJwt(newToken);
-    const rawRoleClaim =
-      decoded?.["http://schemas.microsoft.com/ws/2008/06/identity/claims/role"] ||
-      decoded?.role ||
-      data?.role ||
-      "Admin";
-    const roleName = Array.isArray(rawRoleClaim) ? rawRoleClaim[0] : rawRoleClaim;
-
-    let roleId = data?.roleId ?? (decoded?.roleId ? Number(decoded.roleId) : null);
-    if (roleId === null || roleId === undefined) {
-      if (String(roleName).toLowerCase() === "admin") roleId = 1;
-      else if (String(roleName).toLowerCase() === "storemanager") roleId = 2;
-      else if (String(roleName).toLowerCase() === "pharmacist") roleId = 3;
-      else roleId = 1;
+    const realSession = resolveRealSessionFromToken(
+      newToken,
+      { email: trimmedEmail },
+      data
+    );
+    if (!realSession) {
+      throw new Error("Authentication token is invalid or expired.");
     }
 
-    const userObj = {
-      userId: data?.userId || decoded?.nameid || decoded?.sub,
-      email: data?.email || credentials.email,
-      fullName: data?.fullName || decoded?.unique_name || credentials.email.split("@")[0],
-      roleId: Number(roleId)
-    };
+    // Clear any prior demo or real session before storing the real session
+    clearAllSessionStorage();
 
-    localStorage.setItem("token", newToken);
-    localStorage.setItem("user", JSON.stringify(userObj));
-    setToken(newToken);
-    setUser(userObj);
+    localStorage.setItem(AUTH_MODE_KEY, "real");
+    localStorage.setItem(REAL_TOKEN_KEY, realSession.token);
+    localStorage.setItem(REAL_USER_KEY, JSON.stringify(realSession.user));
 
-    return { token: newToken, user: userObj };
+    setSession(realSession);
+    return realSession;
   };
 
   const logout = () => {
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
-    setToken("");
-    setUser(null);
+    clearAllSessionStorage();
+    setSession({ authMode: null, token: "", user: null });
   };
 
-  const userRoleId =
-    user?.roleId ??
-    (user?.role === "Admin" ? 1 : user?.role === "StoreManager" ? 2 : user?.role === "Pharmacist" ? 3 : 1);
+  const authMode = session.authMode;
+  const isDemoMode = authMode === "demo";
+  const isRealMode = authMode === "real";
+  const token = isRealMode ? session.token : "";
+  const user = session.user;
 
-  const roleName =
-    userRoleId === 1 ? "Admin" : userRoleId === 2 ? "StoreManager" : userRoleId === 3 ? "Pharmacist" : "User";
+  const isAuthenticated = Boolean(
+    (isDemoMode && user) || (isRealMode && token && user)
+  );
 
-  const isAuthenticated = Boolean(token);
+  const userRoleId = isAuthenticated && user?.roleId ? Number(user.roleId) : null;
+  const roleName = isAuthenticated
+    ? mapRoleIdToName(userRoleId) || user?.roleName || "User"
+    : null;
 
   const value = {
+    authMode,
+    isDemoMode,
+    isRealMode,
     token,
     user,
     roleId: userRoleId,
     role: userRoleId,
     roleName,
     isAuthenticated,
-    isAdmin: userRoleId === 1,
-    isStoreManager: userRoleId === 2,
-    isPharmacist: userRoleId === 3,
-    canDelete: userRoleId === 1,
-    canManageUsers: userRoleId === 1,
+    isAdmin: isAuthenticated && userRoleId === 1,
+    isStoreManager: isAuthenticated && userRoleId === 2,
+    isPharmacist: isAuthenticated && userRoleId === 3,
+    canDelete: isAuthenticated && userRoleId === 1,
+    canManageUsers: isAuthenticated && userRoleId === 1,
     login,
+    loginDemo,
     logout
   };
 

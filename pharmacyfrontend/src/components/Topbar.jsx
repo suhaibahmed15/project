@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { alertsApi } from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import "../styles/layout.css";
 
 export default function Topbar({
@@ -11,6 +12,7 @@ export default function Topbar({
 }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const { isDemoMode } = useAuth();
   const [unreadCount, setUnreadCount] = useState(0);
 
   // Fetch real unread alert count from backend
@@ -81,6 +83,14 @@ export default function Topbar({
         <div className="topbar-brand-title">
           <span className="system-pill">Pharmacy Stock and Expiry</span>
           <span className="system-env">Monitor</span>
+          {isDemoMode && (
+            <span
+              className="topbar-demo-badge"
+              title="Demo Mode active — viewing local portfolio dataset. Database changes are disabled."
+            >
+              DEMO MODE
+            </span>
+          )}
         </div>
       </div>
 
